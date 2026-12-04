@@ -28,7 +28,8 @@ final class SetLocale
     {
         $locale = Cookie::get('locale');
 
-        if ($locale === null || $request->query('setLocale') === 'true') {
+        // The cookie is not encrypted, so a client can send any value in it
+        if (!in_array($locale, TranslatedRoute::SUPPORTED_LANGUAGES, true) || $request->query('setLocale') === 'true') {
             $localeFromUrl = $this->getLocaleFromUrl($request);
             $locale = $localeFromUrl ?? TranslatedRoute::DEFAULT_LANGUAGE;
             $this->setLocaleCookie($locale);
