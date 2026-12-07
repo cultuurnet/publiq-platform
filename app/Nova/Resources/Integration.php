@@ -19,7 +19,6 @@ use App\Nova\Actions\BlockIntegration;
 use App\Nova\Actions\Keycloak\CreateMissingKeycloakClients;
 use App\Nova\Actions\OpenWidgetManager;
 use App\Nova\Actions\UdbOrganizer\RequestUdbOrganizer;
-use App\Nova\Actions\UiTiDv1\CreateMissingUiTiDv1Consumers;
 use App\Nova\Actions\UnblockIntegration;
 use App\Nova\Actions\UiTPAS\SynchronizeUiTPASPermissions;
 use App\Nova\Filters\AdminInformationFilter;
@@ -130,7 +129,18 @@ final class Integration extends Resource
                 ->filterable()
                 ->sortable()
                 ->required()
-                ->dependsOn(
+                // UiTiD v1 consumers are no longer created, so a new integration can only ever be v2.
+                // Updating keeps the legacy options: Nova renders the current value against the option
+                // list, so dropping v1 or all would blank the select on existing integrations.
+                ->dependsOnCreating(
+                    ['type'],
+                    function (Select $field) {
+                        $field->options([
+                            KeyVisibility::v2->value => KeyVisibility::v2->name,
+                        ]);
+                    }
+                )
+                ->dependsOnUpdating(
                     ['type'],
                     function (Select $field, NovaRequest $request, FormData $formData) {
                         if ($formData->string('type')->toString() !== IntegrationType::UiTPAS->value) {
@@ -231,7 +241,7 @@ final class Integration extends Resource
                 ->asHtml()
                 ->onlyOnDetail(),
 
-            HasMany::make('UiTiD v1 Consumer Credentials', 'uiTiDv1Consumers', UiTiDv1::class),
+            HasMany::make('Legacy API keys', 'uiTiDv1Consumers', UiTiDv1::class),
         ];
 
         if (config(KeycloakConfig::KEYCLOAK_CREATION_ENABLED)) {
@@ -325,15 +335,6 @@ final class Integration extends Resource
                 ->withName('Synchronize UiTPAS permissions')
                 ->canSee(fn (Request $request) => $request instanceof ActionRequest || $this->isUiTPAS())
                 ->canRun(fn (Request $request, IntegrationModel $model) => $model->isUiTPAS()),
-
-            (new CreateMissingUiTiDv1Consumers())
-                ->withName('Create missing UiTiD v1 Consumers')
-                ->onlyOnDetail()
-                ->confirmText('Are you sure you want to create missing UiTiD v1 consumers for this integration?')
-                ->confirmButtonText('Create')
-                ->cancelButtonText('Cancel')
-                ->canSee(fn (Request $request) => $request instanceof ActionRequest || $this->hasMissingUiTiDv1Consumers())
-                ->canRun(fn (Request $request, IntegrationModel $model) => $model->hasMissingUiTiDv1Consumers()),
         ];
 
         if (config(KeycloakConfig::KEYCLOAK_CREATION_ENABLED)) {
