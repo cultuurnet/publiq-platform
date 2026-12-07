@@ -23,13 +23,13 @@ use App\Insightly\Repositories\InsightlyMappingRepository;
 use App\Insightly\Resources\ResourceType;
 use App\Insightly\SyncIsAllowed;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Log\LoggerInterface;
 use Ramsey\Uuid\UuidInterface;
 use Throwable;
 
-final class ActivateProject implements ShouldQueue
+final class ActivateProject implements ShouldQueueAfterCommit
 {
     use Queueable;
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Insightly\Listeners;
 
+use App\Domain\Integrations\Events\IntegrationActivationRequested;
 use App\Domain\Organizations\Address;
 use App\Domain\Organizations\Events\OrganizationCreated;
 use App\Domain\Organizations\Events\OrganizationDeleted;
@@ -11,6 +12,7 @@ use App\Domain\Organizations\Events\OrganizationUpdated;
 use App\Domain\Organizations\Models\OrganizationModel;
 use App\Domain\Organizations\Organization;
 use App\Domain\Organizations\Repositories\OrganizationRepository;
+use App\Insightly\Listeners\ActivateProject;
 use App\Insightly\Listeners\CreateOrganization;
 use App\Insightly\Listeners\DeleteOrganization;
 use App\Insightly\Listeners\UpdateOrganization;
@@ -43,6 +45,7 @@ final class OrganizationListenersAfterCommitTest extends TestCase
             OrganizationCreated::class,
             OrganizationUpdated::class,
             OrganizationDeleted::class,
+            IntegrationActivationRequested::class,
             JobQueued::class,
         ]);
 
@@ -50,10 +53,12 @@ final class OrganizationListenersAfterCommitTest extends TestCase
         $events->dispatcher->forget(OrganizationCreated::class);
         $events->dispatcher->forget(OrganizationUpdated::class);
         $events->dispatcher->forget(OrganizationDeleted::class);
+        $events->dispatcher->forget(IntegrationActivationRequested::class);
 
         Event::listen(OrganizationCreated::class, [CreateOrganization::class, 'handle']);
         Event::listen(OrganizationUpdated::class, [UpdateOrganization::class, 'handle']);
         Event::listen(OrganizationDeleted::class, [DeleteOrganization::class, 'handle']);
+        Event::listen(IntegrationActivationRequested::class, [ActivateProject::class, 'handle']);
 
         Event::listen(JobQueued::class, function (JobQueued $event): void {
             if ($event->job instanceof CallQueuedListener) {
@@ -77,6 +82,20 @@ final class OrganizationListenersAfterCommitTest extends TestCase
         });
 
         $this->assertSame([CreateOrganization::class], $this->queuedListeners);
+    }
+
+    public function test_it_queues_activate_project_after_create_organization_when_both_happen_in_one_transaction(): void
+    {
+        $organization = $this->givenAnOrganization();
+
+        DB::transaction(function () use ($organization): void {
+            $this->organizationRepository->save($organization);
+            IntegrationActivationRequested::dispatch(Uuid::uuid4());
+
+            $this->assertSame([], $this->queuedListeners);
+        });
+
+        $this->assertSame([CreateOrganization::class, ActivateProject::class], $this->queuedListeners);
     }
 
     public function test_it_does_not_queue_the_listeners_when_the_transaction_rolls_back(): void
