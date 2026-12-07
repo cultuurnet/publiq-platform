@@ -7,7 +7,6 @@ namespace Tests\Domain\Integrations\Repositories;
 use App\Domain\Integrations\IntegrationMail;
 use App\Domain\Integrations\Repositories\EloquentIntegrationMailRepository;
 use App\Mails\Template\TemplateName;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Ramsey\Uuid\Uuid;
 use Tests\TestCase;
@@ -24,8 +23,8 @@ final class EloquentIntegrationMailRepositoryTest extends TestCase
         $integrationId = Uuid::uuid4();
         $templateName = TemplateName::INTEGRATION_ACTIVATION_REMINDER;
 
-        $now = Carbon::now(config('app.timezone'));
-        Carbon::setTestNow($now);
+        // Freeze time using the same clock (and default timezone) Eloquent uses for `created_at`
+        $now = $this->freezeSecond();
 
         $repository->create(new IntegrationMail(
             $id,
