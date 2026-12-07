@@ -11,10 +11,11 @@ use App\Insightly\InsightlyMapping;
 use App\Insightly\Repositories\InsightlyMappingRepository;
 use App\Insightly\Resources\ResourceType;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Log\LoggerInterface;
 
-final class CreateOrganization implements ShouldQueue
+final class CreateOrganization implements ShouldQueueAfterCommit
 {
     use Queueable;
 
@@ -28,6 +29,17 @@ final class CreateOrganization implements ShouldQueue
 
     public function handle(OrganizationCreated $organizationCreated): void
     {
+        if ($this->hasMapping($organizationCreated)) {
+            $this->logger->info(
+                'Organization already created',
+                [
+                    'domain' => 'insightly',
+                    'organization_id' => $organizationCreated->id->toString(),
+                ]
+            );
+            return;
+        }
+
         $organization = $this->organizationRepository->getById($organizationCreated->id);
 
         $organizationInsightlyId = $this->insightlyClient->organizations()->create($organization);
@@ -44,6 +56,16 @@ final class CreateOrganization implements ShouldQueue
                 'organization_id' => $organizationCreated->id->toString(),
             ]
         );
+    }
+
+    private function hasMapping(OrganizationCreated $organizationCreated): bool
+    {
+        try {
+            $this->insightlyMappingRepository->getByIdAndType($organizationCreated->id, ResourceType::Organization);
+            return true;
+        } catch (ModelNotFoundException) {
+            return false;
+        }
     }
 
     public function failed(OrganizationCreated $organizationCreated, \Throwable $exception): void

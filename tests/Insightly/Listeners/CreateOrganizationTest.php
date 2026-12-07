@@ -13,6 +13,7 @@ use App\Insightly\Listeners\CreateOrganization;
 use App\Insightly\Pipelines;
 use App\Insightly\Repositories\InsightlyMappingRepository;
 use App\Insightly\Resources\ResourceType;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -51,6 +52,8 @@ final class CreateOrganizationTest extends TestCase
         $organizationId = Uuid::uuid4();
         $insightlyId = 1234;
         $organization = $this->givenThereIsAnOrganization($organizationId);
+        $this->insightlyMappingRepository->method('getByIdAndType')
+            ->willThrowException(new ModelNotFoundException());
 
         // Then it creates the organization at Insightly
         $this->organizationResource->expects($this->once())
@@ -71,6 +74,19 @@ final class CreateOrganizationTest extends TestCase
         // When
         $event = new OrganizationCreated($organizationId);
         $this->listener->handle($event);
+    }
+
+    public function test_it_skips_an_organization_that_is_already_created(): void
+    {
+        $organizationId = Uuid::uuid4();
+        $this->insightlyMappingRepository->method('getByIdAndType')
+            ->with($organizationId, ResourceType::Organization)
+            ->willReturn(new InsightlyMapping($organizationId, 1234, ResourceType::Organization));
+
+        $this->organizationResource->expects($this->never())->method('create');
+        $this->insightlyMappingRepository->expects($this->never())->method('save');
+
+        $this->listener->handle(new OrganizationCreated($organizationId));
     }
 
     private function givenThereIsAnOrganization(UuidInterface $id): Organization
