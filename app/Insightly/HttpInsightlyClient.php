@@ -9,6 +9,7 @@ use App\Insightly\Exceptions\BadRequest;
 use App\Insightly\Exceptions\DeleteFailed;
 use App\Insightly\Exceptions\RecordLimitReached;
 use App\Insightly\Exceptions\RecordNotFound;
+use App\Insightly\Exceptions\UnexpectedResponse;
 use App\Insightly\Resources\ContactResource;
 use App\Insightly\Resources\InsightlyContactResource;
 use App\Insightly\Resources\InsightlyOpportunityResource;
@@ -75,17 +76,25 @@ final class HttpInsightlyClient implements InsightlyClient
 
     private function validateResponse(ResponseInterface $response): void
     {
-        switch ($response->getStatusCode()) {
-            case 400:
-                throw new BadRequest($response->getReasonPhrase());
-            case 401:
-                throw new AuthenticationFailed($response->getReasonPhrase());
-            case 402:
-                throw new RecordLimitReached($response->getReasonPhrase());
-            case 404:
-                throw new RecordNotFound($response->getReasonPhrase());
-            case 417:
-                throw new DeleteFailed($response->getReasonPhrase());
+        $statusCode = $response->getStatusCode();
+        if ($statusCode < 300) {
+            return;
         }
+
+        $message = sprintf(
+            'Insightly responded with %d %s: %s',
+            $statusCode,
+            $response->getReasonPhrase(),
+            mb_strimwidth((string) $response->getBody(), 0, 1000, '…')
+        );
+
+        throw match ($statusCode) {
+            400 => new BadRequest($message, $statusCode),
+            401 => new AuthenticationFailed($message, $statusCode),
+            402 => new RecordLimitReached($message, $statusCode),
+            404 => new RecordNotFound($message, $statusCode),
+            417 => new DeleteFailed($message, $statusCode),
+            default => new UnexpectedResponse($message, $statusCode),
+        };
     }
 }
