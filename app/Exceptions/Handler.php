@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Exceptions;
 
+use App\Http\Middleware\HandleInertiaRequests;
 use Exception;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -62,27 +65,35 @@ final class Handler extends ExceptionHandler
             }
         });
 
+        $this->shouldRenderJsonWhen(
+            fn (Request $request) => $request->is('api/*') || $request->expectsJson()
+        );
 
-        $this->renderable(function (Exception $exception) {
+        $this->renderable(function (Exception $exception, Request $request) {
+            if ($this->shouldReturnJson($request, $exception)) {
+                return $exception instanceof InvalidUuidStringException
+                    ? new JsonResponse(['message' => 'Not Found'], 404)
+                    : null;
+            }
             if ($exception instanceof InvalidUuidStringException) {
-                return $this->handle404Error($exception);
+                return $this->renderErrorPage($request, 404);
             }
             if ($exception instanceof HttpException && $exception->getStatusCode() === 404) {
-                return $this->handle404Error($exception);
+                return $this->renderErrorPage($request, 404);
             }
             if ($exception instanceof HttpException && $exception->getStatusCode() >= 500) {
-                return $this->handle500Error($exception);
+                return $this->renderErrorPage($request, 500);
             }
         });
     }
 
-    protected function handle500Error(Exception $exception): Response
+    // Exceptions thrown outside the web middleware group (e.g. a URL that matches no route) skip HandleInertiaRequests
+    private function renderErrorPage(Request $request, int $statusCode): Response
     {
-        return Inertia::render('Error', ['statusCode' => 500]);
-    }
+        $inertiaRequests = app(HandleInertiaRequests::class);
+        Inertia::setRootView($inertiaRequests->rootView($request));
+        Inertia::share($inertiaRequests->share($request));
 
-    protected function handle404Error(Exception $exception): Response
-    {
-        return Inertia::render('Error', ['statusCode' => 404]);
+        return Inertia::render('Error', ['statusCode' => $statusCode]);
     }
 }
