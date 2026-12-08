@@ -49,16 +49,13 @@ final class Handler extends ExceptionHandler
 
     public function register(): void
     {
+        // The exception itself reaches Sentry through the sentry channel of the log stack
         $this->reportable(function (Throwable $e) {
-            if (config('app.sentry.enabled') && app()->bound('sentry')) {
+            if (config('app.sentry.enabled') && !app()->runningInConsole()) {
                 configureScope(function (Scope $scope): void {
-                    if (!app()->runningInConsole()) {
-                        $user = Auth::user();
-                        $scope->setUser(['id' => $user->id ?? 'guest']);
-                    }
+                    $user = Auth::user();
+                    $scope->setUser(['id' => $user->id ?? 'guest']);
                 });
-
-                app('sentry')->captureException($e);
             }
         });
 
