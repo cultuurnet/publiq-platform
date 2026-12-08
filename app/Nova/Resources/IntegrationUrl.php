@@ -24,6 +24,7 @@ final class IntegrationUrl extends Resource
 
         return [
             BelongsTo::make('Integration')
+                ->searchable()
                 ->withoutTrashed()
                 ->sortable(),
 

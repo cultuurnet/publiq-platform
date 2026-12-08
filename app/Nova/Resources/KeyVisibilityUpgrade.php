@@ -40,6 +40,7 @@ final class KeyVisibilityUpgrade extends Resource
                 ->hideFromIndex(),
 
             BelongsTo::make('Integration')
+                ->searchable()
                 ->sortable()
                 ->withMeta(['sortableUriKey' => 'integrations.name'])
                 ->withoutTrashed()
