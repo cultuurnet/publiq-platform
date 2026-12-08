@@ -12,14 +12,18 @@ export const CopyText = ({ text, isSecret }: Props) => {
 
   const codeFieldRef = useRef<HTMLSpanElement>(null);
 
-  const [isVisible, setIsVisible] = useState(false);
+  const [tooltipText, setTooltipText] = useState<string>();
   const [isSecretVisible, setIsSecretVisible] = useState(false);
 
-  const handleCopyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text ?? "");
-    setIsVisible(true);
+  const handleCopyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text ?? "");
+      setTooltipText(t("tooltip.copy"));
+    } catch {
+      setTooltipText(t("tooltip.copy_failed"));
+    }
     const timeoutId = setTimeout(() => {
-      setIsVisible(false);
+      setTooltipText(undefined);
       clearTimeout(timeoutId);
     }, 1000);
   };
@@ -32,7 +36,11 @@ export const CopyText = ({ text, isSecret }: Props) => {
       >
         {!isSecret || isSecretVisible ? text : "•".repeat(text?.length ?? 36)}
       </span>
-      <Tooltip visible={isVisible} text={t("tooltip.copy")} className="w-auto">
+      <Tooltip
+        visible={tooltipText !== undefined}
+        text={tooltipText ?? ""}
+        className="w-auto"
+      >
         <ButtonIconCopy
           onClick={() => handleCopyToClipboard(text)}
           className="text-publiq-orange"
