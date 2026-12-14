@@ -54,6 +54,7 @@ final class Coupon extends Resource
                 ->sortable(),
 
             BelongsTo::make('Integration')
+                ->searchable()
                 ->withoutTrashed()
                 ->sortable()
                 ->nullable(),
