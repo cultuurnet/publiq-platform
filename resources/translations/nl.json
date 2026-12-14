@@ -443,7 +443,8 @@
     "invite_error": "Er is iets fout gegaan. Probeer het later opnieuw."
   },
   "tooltip": {
-    "copy": "Gekopieerd!"
+    "copy": "Gekopieerd!",
+    "copy_failed": "Kopiëren mislukt"
   },
   "footer": {
     "legal": "Legal",

@@ -432,7 +432,8 @@
     "invite_error": "Something went wrong. Please try again later."
   },
   "tooltip": {
-    "copy": "Copied!"
+    "copy": "Copied!",
+    "copy_failed": "Copying failed"
   },
   "footer": {
     "legal": "Legal",
