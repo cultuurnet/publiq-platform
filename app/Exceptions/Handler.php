@@ -11,9 +11,9 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
-use Inertia\Response;
 use Ramsey\Uuid\Exception\InvalidUuidStringException;
 use Sentry\State\Scope;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
@@ -94,6 +94,8 @@ final class Handler extends ExceptionHandler
         Inertia::setRootView($inertiaRequests->rootView($request));
         Inertia::share($inertiaRequests->share($request));
 
-        return Inertia::render('Error', ['statusCode' => $statusCode]);
+        return Inertia::render('Error', ['statusCode' => $statusCode])
+            ->toResponse($request)
+            ->setStatusCode($statusCode);
     }
 }
