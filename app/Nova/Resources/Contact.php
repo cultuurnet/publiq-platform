@@ -91,6 +91,7 @@ final class Contact extends Resource
                 ->hideFromIndex(),
 
             BelongsTo::make('Integration')
+                ->searchable()
                 ->sortable()
                 ->withMeta(['sortableUriKey' => 'integrations.name'])
                 ->withoutTrashed()
