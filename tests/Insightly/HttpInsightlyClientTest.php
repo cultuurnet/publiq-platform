@@ -22,6 +22,7 @@ use App\Insightly\Objects\ProjectState;
 use App\Insightly\Objects\Role;
 use App\Insightly\Pipelines;
 use App\Insightly\Resources\ResourceType;
+use App\Insightly\Serializers\CustomFields\InvoiceEmailSerializer;
 use GuzzleHttp\Client;
 use Ramsey\Uuid\Uuid;
 use Tests\TestCase;
@@ -44,6 +45,22 @@ final class HttpInsightlyClientTest extends TestCase
             config('insightly.api_key'),
             new Pipelines(config('insightly.pipelines'))
         );
+    }
+
+    /**
+     * Insightly is eventually consistent: reads and searches right after a write can return stale data.
+     */
+    private function waitFor(callable $read, callable $isReady, int $timeoutInSeconds = 60): mixed
+    {
+        $deadline = time() + $timeoutInSeconds;
+
+        while (true) {
+            $result = $read();
+            if ($isReady($result) || time() >= $deadline) {
+                return $result;
+            }
+            sleep(2);
+        }
     }
 
     public function test_it_can_create_and_update_a_contact(): void
@@ -88,14 +105,18 @@ final class HttpInsightlyClientTest extends TestCase
         $insightlyId = $this->insightlyClient->contacts()->create($contact);
         $this->assertNotEmpty($insightlyId);
 
-        $insightlyContacts = $this->insightlyClient->contacts()->findByEmail('jane.doe@anonymous.com');
-        $contactIds = array_map(
-            static fn (InsightlyContact $contact) => $contact->insightlyId,
-            $insightlyContacts->toArray()
-        );
-        $this->assertContains($insightlyId, $contactIds);
-
-        $this->insightlyClient->contacts()->delete($insightlyId);
+        try {
+            $contactIds = $this->waitFor(
+                fn () => array_map(
+                    static fn (InsightlyContact $contact) => $contact->insightlyId,
+                    $this->insightlyClient->contacts()->findByEmail('jane.doe@anonymous.com')->toArray()
+                ),
+                static fn (array $contactIds) => in_array($insightlyId, $contactIds, true)
+            );
+            $this->assertContains($insightlyId, $contactIds);
+        } finally {
+            $this->insightlyClient->contacts()->delete($insightlyId);
+        }
     }
 
     public function test_it_can_create_an_opportunity(): void
@@ -163,58 +184,73 @@ final class HttpInsightlyClientTest extends TestCase
             new Address('Henegouwenkaai 41-43', '1080', 'Brussel', 'België')
         );
 
-        $insightlyOpportunityId = $this->insightlyClient->opportunities()->create($integration);
-        $insightlyContactId = $this->insightlyClient->contacts()->create($contact);
-        $insightlyOrganizationId = $this->insightlyClient->organizations()->create($organization);
-        $insightlyProjectId = $this->insightlyClient->projects()->create($integration);
+        $insightlyOpportunityId = $insightlyContactId = $insightlyOrganizationId = $insightlyProjectId = null;
 
-        // Same order as ActivateProject
-        $this->insightlyClient->projects()->updateState($insightlyProjectId, ProjectState::COMPLETED);
-        $this->insightlyClient->projects()->updateStage($insightlyProjectId, ProjectStage::LIVE);
-        $this->insightlyClient->projects()->updateSubscription(
-            $insightlyProjectId,
-            new Subscription(
-                Uuid::uuid4(),
-                'Basic',
-                'Basic plan',
-                SubscriptionCategory::Basic,
-                IntegrationType::SearchApi,
-                Currency::EUR,
-                125.0,
-                100.0
-            ),
-            null
-        );
-        $this->insightlyClient->projects()->linkOpportunity($insightlyProjectId, $insightlyOpportunityId);
-        $this->insightlyClient->projects()->linkContact($insightlyProjectId, $insightlyContactId, ContactType::Technical);
-        $this->insightlyClient->projects()->linkOrganization($insightlyProjectId, $insightlyOrganizationId);
-        $this->insightlyClient->projects()->updateWithCoupon($insightlyProjectId, 'test123');
+        try {
+            $insightlyOpportunityId = $this->insightlyClient->opportunities()->create($integration);
+            $insightlyContactId = $this->insightlyClient->contacts()->create($contact);
+            $insightlyOrganizationId = $this->insightlyClient->organizations()->create($organization);
+            $insightlyProjectId = $this->insightlyClient->projects()->create($integration);
 
-        // Insightly is eventually consistent, reads right after writes can be stale
-        sleep(20);
-        $projectAsArray = $this->insightlyClient->projects()->get($insightlyProjectId);
+            // Same order as ActivateProject
+            $this->insightlyClient->projects()->updateState($insightlyProjectId, ProjectState::COMPLETED);
+            $this->insightlyClient->projects()->updateStage($insightlyProjectId, ProjectStage::LIVE);
+            $this->insightlyClient->projects()->updateSubscription(
+                $insightlyProjectId,
+                new Subscription(
+                    Uuid::uuid4(),
+                    'Basic',
+                    'Basic plan',
+                    SubscriptionCategory::Basic,
+                    IntegrationType::SearchApi,
+                    Currency::EUR,
+                    125.0,
+                    100.0
+                ),
+                null
+            );
+            $this->insightlyClient->projects()->linkOpportunity($insightlyProjectId, $insightlyOpportunityId);
+            $this->insightlyClient->projects()->linkContact($insightlyProjectId, $insightlyContactId, ContactType::Technical);
+            $this->insightlyClient->projects()->linkOrganization($insightlyProjectId, $insightlyOrganizationId);
+            $this->insightlyClient->projects()->updateWithCoupon($insightlyProjectId, 'test123');
 
-        $this->insightlyClient->projects()->delete($insightlyProjectId);
-        $this->insightlyClient->organizations()->delete($insightlyOrganizationId);
-        $this->insightlyClient->contacts()->delete($insightlyContactId);
-        $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
+            // The coupon is the last write, so once it shows up the links show what that write left behind
+            $projectAsArray = $this->waitFor(
+                fn () => $this->insightlyClient->projects()->get($insightlyProjectId),
+                static fn (array $project) => in_array('Coupon__c', array_column($project['CUSTOMFIELDS'] ?? [], 'FIELD_NAME'), true)
+                    && count($project['LINKS'] ?? []) === 3
+            );
 
-        $linkedIds = array_map(static fn (array $link) => $link['LINK_OBJECT_ID'], $projectAsArray['LINKS']);
-        sort($linkedIds);
-        $expectedIds = [$insightlyOpportunityId, $insightlyContactId, $insightlyOrganizationId];
-        sort($expectedIds);
-        $this->assertEquals($expectedIds, $linkedIds);
+            $linkedIds = array_map(static fn (array $link) => $link['LINK_OBJECT_ID'], $projectAsArray['LINKS']);
+            sort($linkedIds);
+            $expectedIds = [$insightlyOpportunityId, $insightlyContactId, $insightlyOrganizationId];
+            sort($expectedIds);
+            $this->assertEquals($expectedIds, $linkedIds);
 
-        $this->assertEquals('Test Integration', $projectAsArray['PROJECT_NAME']);
-        $this->assertEquals(ProjectState::COMPLETED->value, $projectAsArray['STATUS']);
-        $this->assertEquals(config('insightly.pipelines.projects.stages.live'), $projectAsArray['STAGE_ID']);
+            $this->assertEquals('Test Integration', $projectAsArray['PROJECT_NAME']);
+            $this->assertEquals(ProjectState::COMPLETED->value, $projectAsArray['STATUS']);
+            $this->assertEquals(config('insightly.pipelines.projects.stages.live'), $projectAsArray['STAGE_ID']);
 
-        $customFields = array_column($projectAsArray['CUSTOMFIELDS'], 'FIELD_VALUE', 'FIELD_NAME');
-        $this->assertEquals('Publicatie Search API V3', $customFields['Product__c']);
-        $this->assertEquals('Basic', $customFields['Subscription_plan__c']);
-        $this->assertEquals(125, $customFields['Subscription_price__c']);
-        $this->assertEquals(100, $customFields['Setup_fee__c']);
-        $this->assertEquals('test123', $customFields['Coupon__c']);
+            $customFields = array_column($projectAsArray['CUSTOMFIELDS'], 'FIELD_VALUE', 'FIELD_NAME');
+            $this->assertEquals('Publicatie Search API V3', $customFields['Product__c']);
+            $this->assertEquals('Basic', $customFields['Subscription_plan__c']);
+            $this->assertEquals(125, $customFields['Subscription_price__c']);
+            $this->assertEquals(100, $customFields['Setup_fee__c']);
+            $this->assertEquals('test123', $customFields['Coupon__c']);
+        } finally {
+            if ($insightlyProjectId !== null) {
+                $this->insightlyClient->projects()->delete($insightlyProjectId);
+            }
+            if ($insightlyOrganizationId !== null) {
+                $this->insightlyClient->organizations()->delete($insightlyOrganizationId);
+            }
+            if ($insightlyContactId !== null) {
+                $this->insightlyClient->contacts()->delete($insightlyContactId);
+            }
+            if ($insightlyOpportunityId !== null) {
+                $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
+            }
+        }
     }
 
     public function test_it_can_update_the_stage_of_a_project(): void
@@ -255,17 +291,22 @@ final class HttpInsightlyClientTest extends TestCase
         $insightlyProjectId = $this->insightlyClient->projects()->create($integration);
         $this->assertNotEmpty($insightlyProjectId);
 
-        $this->insightlyClient->projects()->linkOpportunity($insightlyProjectId, $insightlyOpportunityId);
+        try {
+            $this->insightlyClient->projects()->linkOpportunity($insightlyProjectId, $insightlyOpportunityId);
 
-        $projectAsArray = $this->insightlyClient->projects()->get($insightlyProjectId);
+            $projectAsArray = $this->waitFor(
+                fn () => $this->insightlyClient->projects()->get($insightlyProjectId),
+                static fn (array $project) => ($project['LINKS'] ?? []) !== []
+            );
 
-        $this->assertEquals($insightlyProjectId, $projectAsArray['LINKS'][0]['OBJECT_ID']);
-        $this->assertEquals('Project', $projectAsArray['LINKS'][0]['OBJECT_NAME']);
-        $this->assertEquals($insightlyOpportunityId, $projectAsArray['LINKS'][0]['LINK_OBJECT_ID']);
-        $this->assertEquals('Opportunity', $projectAsArray['LINKS'][0]['LINK_OBJECT_NAME']);
-
-        $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
-        $this->insightlyClient->projects()->delete($insightlyProjectId);
+            $this->assertEquals($insightlyProjectId, $projectAsArray['LINKS'][0]['OBJECT_ID']);
+            $this->assertEquals('Project', $projectAsArray['LINKS'][0]['OBJECT_NAME']);
+            $this->assertEquals($insightlyOpportunityId, $projectAsArray['LINKS'][0]['LINK_OBJECT_ID']);
+            $this->assertEquals('Opportunity', $projectAsArray['LINKS'][0]['LINK_OBJECT_NAME']);
+        } finally {
+            $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
+            $this->insightlyClient->projects()->delete($insightlyProjectId);
+        }
     }
 
     public function test_it_can_link_a_contact_to_an_opportunity(): void
@@ -297,22 +338,27 @@ final class HttpInsightlyClientTest extends TestCase
         $result = $this->insightlyClient->contacts()->get($insightlyContactId);
         $this->assertEquals($insightlyContactId, $result['CONTACT_ID']);
 
-        $this->insightlyClient->opportunities()->linkContact(
-            $insightlyOpportunityId,
-            $insightlyContactId,
-            ContactType::Technical
-        );
+        try {
+            $this->insightlyClient->opportunities()->linkContact(
+                $insightlyOpportunityId,
+                $insightlyContactId,
+                ContactType::Technical
+            );
 
-        $opportunityAsArray = $this->insightlyClient->opportunities()->get($insightlyOpportunityId);
+            $opportunityAsArray = $this->waitFor(
+                fn () => $this->insightlyClient->opportunities()->get($insightlyOpportunityId),
+                static fn (array $opportunity) => ($opportunity['LINKS'] ?? []) !== []
+            );
 
-        $this->assertEquals(Role::Technical->value, $opportunityAsArray['LINKS'][0]['ROLE']);
-        $this->assertEquals(ResourceType::Contact->name, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_NAME']);
-        $this->assertEquals($insightlyContactId, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_ID']);
-        $this->assertEquals(ResourceType::Opportunity->name, $opportunityAsArray['LINKS'][0]['OBJECT_NAME']);
-        $this->assertEquals($insightlyOpportunityId, $opportunityAsArray['LINKS'][0]['OBJECT_ID']);
-
-        $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
-        $this->insightlyClient->contacts()->delete($insightlyContactId);
+            $this->assertEquals(Role::Technical->value, $opportunityAsArray['LINKS'][0]['ROLE']);
+            $this->assertEquals(ResourceType::Contact->name, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_NAME']);
+            $this->assertEquals($insightlyContactId, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_ID']);
+            $this->assertEquals(ResourceType::Opportunity->name, $opportunityAsArray['LINKS'][0]['OBJECT_NAME']);
+            $this->assertEquals($insightlyOpportunityId, $opportunityAsArray['LINKS'][0]['OBJECT_ID']);
+        } finally {
+            $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
+            $this->insightlyClient->contacts()->delete($insightlyContactId);
+        }
     }
 
     public function test_it_can_create_an_organization(): void
@@ -335,7 +381,7 @@ final class HttpInsightlyClientTest extends TestCase
         $insightlyId = $this->insightlyClient->organizations()->create($organization);
         $this->assertNotEmpty($insightlyId);
 
-        $this->insightlyClient->opportunities()->delete($insightlyId);
+        $this->insightlyClient->organizations()->delete($insightlyId);
     }
 
     public function test_it_can_update_an_organization(): void
@@ -370,8 +416,28 @@ final class HttpInsightlyClientTest extends TestCase
                 'België'
             )
         );
-        $this->insightlyClient->organizations()->update($updatedOrganization, $insightlyId);
+        try {
+            $this->insightlyClient->organizations()->update($updatedOrganization, $insightlyId);
 
-        $this->insightlyClient->opportunities()->delete($insightlyId);
+            $invoiceEmail = static fn (array $organization): ?string => array_column(
+                $organization['CUSTOMFIELDS'] ?? [],
+                'FIELD_VALUE',
+                'FIELD_NAME'
+            )[InvoiceEmailSerializer::CUSTOM_FIELD_INVOICE_EMAIL] ?? null;
+
+            $organizationAsArray = $this->waitFor(
+                fn () => $this->insightlyClient->organizations()->get($insightlyId),
+                static fn (array $organization) => $organization['ORGANISATION_NAME'] === 'Updated Organization'
+                    && $invoiceEmail($organization) === 'invoicing@publiq.be'
+            );
+
+            $this->assertEquals('Updated Organization', $organizationAsArray['ORGANISATION_NAME']);
+            $this->assertEquals('Sluisstraat 1', $organizationAsArray['ADDRESS_BILLING_STREET']);
+            $this->assertEquals('3000', $organizationAsArray['ADDRESS_BILLING_POSTCODE']);
+            $this->assertEquals('Leuven', $organizationAsArray['ADDRESS_BILLING_CITY']);
+            $this->assertEquals('invoicing@publiq.be', $invoiceEmail($organizationAsArray));
+        } finally {
+            $this->insightlyClient->organizations()->delete($insightlyId);
+        }
     }
 }
