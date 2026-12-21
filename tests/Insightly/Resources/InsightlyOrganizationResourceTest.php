@@ -171,6 +171,25 @@ final class InsightlyOrganizationResourceTest extends TestCase
         ];
     }
 
+    public function test_it_gets_an_organization(): void
+    {
+        $insightlyId = 42;
+        $organization = [
+            'ORGANISATION_ID' => $insightlyId,
+            'ORGANISATION_NAME' => 'publiq vzw',
+        ];
+
+        $expectedRequest = new Request('GET', 'Organizations/' . $insightlyId);
+        $expectedResponse = new Response(200, [], Json::encode($organization));
+
+        $this->insightlyClient->expects($this->once())
+            ->method('sendRequest')
+            ->with(self::callback(fn ($actualRequest): bool => self::assertRequestIsTheSame($expectedRequest, $actualRequest)))
+            ->willReturn($expectedResponse);
+
+        $this->assertEquals($organization, $this->resource->get($insightlyId));
+    }
+
     public function test_it_deletes_an_organization(): void
     {
         $expectedRequest = new Request('DELETE', 'Organizations/42');

@@ -10,6 +10,8 @@ interface OrganizationResource
 {
     public function create(Organization $organization): int;
 
+    public function get(int $id): array;
+
     public function update(Organization $organization, int $id): void;
 
     public function delete(int $id): void;

@@ -22,9 +22,8 @@ use App\Insightly\Objects\ProjectState;
 use App\Insightly\Objects\Role;
 use App\Insightly\Pipelines;
 use App\Insightly\Resources\ResourceType;
-use App\Json;
+use App\Insightly\Serializers\CustomFields\InvoiceEmailSerializer;
 use GuzzleHttp\Client;
-use GuzzleHttp\Psr7\Request;
 use Ramsey\Uuid\Uuid;
 use Tests\TestCase;
 
@@ -55,15 +54,13 @@ final class HttpInsightlyClientTest extends TestCase
     {
         $deadline = time() + $timeoutInSeconds;
 
-        do {
+        while (true) {
             $result = $read();
-            if ($isReady($result)) {
+            if ($isReady($result) || time() >= $deadline) {
                 return $result;
             }
             sleep(2);
-        } while (time() < $deadline);
-
-        return $result;
+        }
     }
 
     public function test_it_can_create_and_update_a_contact(): void
@@ -402,21 +399,23 @@ final class HttpInsightlyClientTest extends TestCase
         try {
             $this->insightlyClient->organizations()->update($updatedOrganization, $insightlyId);
 
+            $invoiceEmail = static fn (array $organization): ?string => array_column(
+                $organization['CUSTOMFIELDS'] ?? [],
+                'FIELD_VALUE',
+                'FIELD_NAME'
+            )[InvoiceEmailSerializer::CUSTOM_FIELD_INVOICE_EMAIL] ?? null;
+
             $organizationAsArray = $this->waitFor(
-                fn () => Json::decodeAssociatively(
-                    $this->insightlyClient->sendRequest(new Request('GET', 'Organisations/' . $insightlyId))
-                        ->getBody()->getContents()
-                ),
+                fn () => $this->insightlyClient->organizations()->get($insightlyId),
                 static fn (array $organization) => $organization['ORGANISATION_NAME'] === 'Updated Organization'
-                    && in_array('invoicing@publiq.be', array_column($organization['CUSTOMFIELDS'] ?? [], 'FIELD_VALUE'), true)
+                    && $invoiceEmail($organization) === 'invoicing@publiq.be'
             );
 
             $this->assertEquals('Updated Organization', $organizationAsArray['ORGANISATION_NAME']);
             $this->assertEquals('Sluisstraat 1', $organizationAsArray['ADDRESS_BILLING_STREET']);
             $this->assertEquals('3000', $organizationAsArray['ADDRESS_BILLING_POSTCODE']);
             $this->assertEquals('Leuven', $organizationAsArray['ADDRESS_BILLING_CITY']);
-            $customFields = array_column($organizationAsArray['CUSTOMFIELDS'], 'FIELD_VALUE', 'FIELD_NAME');
-            $this->assertEquals('invoicing@publiq.be', $customFields['Email_boekhouding__c']);
+            $this->assertEquals('invoicing@publiq.be', $invoiceEmail($organizationAsArray));
         } finally {
             $this->insightlyClient->organizations()->delete($insightlyId);
         }

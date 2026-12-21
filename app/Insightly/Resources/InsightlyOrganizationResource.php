@@ -48,6 +48,18 @@ final class InsightlyOrganizationResource implements OrganizationResource
         $this->insightlyClient->sendRequest($request);
     }
 
+    public function get(int $id): array
+    {
+        $request = new Request(
+            'GET',
+            $this->path . $id
+        );
+
+        $response = $this->insightlyClient->sendRequest($request);
+
+        return Json::decodeAssociatively($response->getBody()->getContents());
+    }
+
     public function delete(int $id): void
     {
         $request = new Request(
