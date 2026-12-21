@@ -46,6 +46,24 @@ final class HttpInsightlyClientTest extends TestCase
         );
     }
 
+    /**
+     * Insightly is eventually consistent: reads and searches right after a write can return stale data.
+     */
+    private function waitFor(callable $read, callable $isReady, int $timeoutInSeconds = 60): mixed
+    {
+        $deadline = time() + $timeoutInSeconds;
+
+        do {
+            $result = $read();
+            if ($isReady($result)) {
+                return $result;
+            }
+            sleep(2);
+        } while (time() < $deadline);
+
+        return $result;
+    }
+
     public function test_it_can_create_and_update_a_contact(): void
     {
         $contact = new Contact(
@@ -88,14 +106,18 @@ final class HttpInsightlyClientTest extends TestCase
         $insightlyId = $this->insightlyClient->contacts()->create($contact);
         $this->assertNotEmpty($insightlyId);
 
-        $insightlyContacts = $this->insightlyClient->contacts()->findByEmail('jane.doe@anonymous.com');
-        $contactIds = array_map(
-            static fn (InsightlyContact $contact) => $contact->insightlyId,
-            $insightlyContacts->toArray()
-        );
-        $this->assertContains($insightlyId, $contactIds);
-
-        $this->insightlyClient->contacts()->delete($insightlyId);
+        try {
+            $contactIds = $this->waitFor(
+                fn () => array_map(
+                    static fn (InsightlyContact $contact) => $contact->insightlyId,
+                    $this->insightlyClient->contacts()->findByEmail('jane.doe@anonymous.com')->toArray()
+                ),
+                static fn (array $contactIds) => in_array($insightlyId, $contactIds, true)
+            );
+            $this->assertContains($insightlyId, $contactIds);
+        } finally {
+            $this->insightlyClient->contacts()->delete($insightlyId);
+        }
     }
 
     public function test_it_can_create_an_opportunity(): void
@@ -297,22 +319,27 @@ final class HttpInsightlyClientTest extends TestCase
         $result = $this->insightlyClient->contacts()->get($insightlyContactId);
         $this->assertEquals($insightlyContactId, $result['CONTACT_ID']);
 
-        $this->insightlyClient->opportunities()->linkContact(
-            $insightlyOpportunityId,
-            $insightlyContactId,
-            ContactType::Technical
-        );
+        try {
+            $this->insightlyClient->opportunities()->linkContact(
+                $insightlyOpportunityId,
+                $insightlyContactId,
+                ContactType::Technical
+            );
 
-        $opportunityAsArray = $this->insightlyClient->opportunities()->get($insightlyOpportunityId);
+            $opportunityAsArray = $this->waitFor(
+                fn () => $this->insightlyClient->opportunities()->get($insightlyOpportunityId),
+                static fn (array $opportunity) => ($opportunity['LINKS'] ?? []) !== []
+            );
 
-        $this->assertEquals(Role::Technical->value, $opportunityAsArray['LINKS'][0]['ROLE']);
-        $this->assertEquals(ResourceType::Contact->name, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_NAME']);
-        $this->assertEquals($insightlyContactId, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_ID']);
-        $this->assertEquals(ResourceType::Opportunity->name, $opportunityAsArray['LINKS'][0]['OBJECT_NAME']);
-        $this->assertEquals($insightlyOpportunityId, $opportunityAsArray['LINKS'][0]['OBJECT_ID']);
-
-        $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
-        $this->insightlyClient->contacts()->delete($insightlyContactId);
+            $this->assertEquals(Role::Technical->value, $opportunityAsArray['LINKS'][0]['ROLE']);
+            $this->assertEquals(ResourceType::Contact->name, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_NAME']);
+            $this->assertEquals($insightlyContactId, $opportunityAsArray['LINKS'][0]['LINK_OBJECT_ID']);
+            $this->assertEquals(ResourceType::Opportunity->name, $opportunityAsArray['LINKS'][0]['OBJECT_NAME']);
+            $this->assertEquals($insightlyOpportunityId, $opportunityAsArray['LINKS'][0]['OBJECT_ID']);
+        } finally {
+            $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
+            $this->insightlyClient->contacts()->delete($insightlyContactId);
+        }
     }
 
     public function test_it_can_create_an_organization(): void
