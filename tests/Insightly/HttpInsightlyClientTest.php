@@ -12,9 +12,13 @@ use App\Domain\Integrations\IntegrationStatus;
 use App\Domain\Integrations\IntegrationType;
 use App\Domain\Organizations\Address;
 use App\Domain\Organizations\Organization;
+use App\Domain\Subscriptions\Currency;
+use App\Domain\Subscriptions\Subscription;
+use App\Domain\Subscriptions\SubscriptionCategory;
 use App\Insightly\HttpInsightlyClient;
 use App\Insightly\Objects\InsightlyContact;
 use App\Insightly\Objects\ProjectStage;
+use App\Insightly\Objects\ProjectState;
 use App\Insightly\Objects\Role;
 use App\Insightly\Pipelines;
 use App\Insightly\Resources\ResourceType;
@@ -130,7 +134,7 @@ final class HttpInsightlyClientTest extends TestCase
         $this->insightlyClient->projects()->delete($insightlyId);
     }
 
-    public function test_it_can_update_a_project_with_a_coupon(): void
+    public function test_it_keeps_the_links_when_updating_a_project_with_a_coupon(): void
     {
         $integration = new Integration(
             Uuid::uuid4(),
@@ -142,12 +146,75 @@ final class HttpInsightlyClientTest extends TestCase
             IntegrationPartnerStatus::THIRD_PARTY,
         );
 
-        $insightlyId = $this->insightlyClient->projects()->create($integration);
-        $this->assertNotEmpty($insightlyId);
+        $contact = new Contact(
+            Uuid::uuid4(),
+            Uuid::uuid4(),
+            'jane.doe@anonymous.com',
+            ContactType::Technical,
+            'Jane',
+            'Doe'
+        );
 
-        $this->insightlyClient->projects()->updateWithCoupon($insightlyId, 'test123');
+        $organization = new Organization(
+            Uuid::uuid4(),
+            'Test Organization',
+            'facturatie@publiq.be',
+            null,
+            new Address('Henegouwenkaai 41-43', '1080', 'Brussel', 'België')
+        );
 
-        $this->insightlyClient->projects()->delete($insightlyId);
+        $insightlyOpportunityId = $this->insightlyClient->opportunities()->create($integration);
+        $insightlyContactId = $this->insightlyClient->contacts()->create($contact);
+        $insightlyOrganizationId = $this->insightlyClient->organizations()->create($organization);
+        $insightlyProjectId = $this->insightlyClient->projects()->create($integration);
+
+        // Same order as ActivateProject
+        $this->insightlyClient->projects()->updateState($insightlyProjectId, ProjectState::COMPLETED);
+        $this->insightlyClient->projects()->updateStage($insightlyProjectId, ProjectStage::LIVE);
+        $this->insightlyClient->projects()->updateSubscription(
+            $insightlyProjectId,
+            new Subscription(
+                Uuid::uuid4(),
+                'Basic',
+                'Basic plan',
+                SubscriptionCategory::Basic,
+                IntegrationType::SearchApi,
+                Currency::EUR,
+                125.0,
+                100.0
+            ),
+            null
+        );
+        $this->insightlyClient->projects()->linkOpportunity($insightlyProjectId, $insightlyOpportunityId);
+        $this->insightlyClient->projects()->linkContact($insightlyProjectId, $insightlyContactId, ContactType::Technical);
+        $this->insightlyClient->projects()->linkOrganization($insightlyProjectId, $insightlyOrganizationId);
+        $this->insightlyClient->projects()->updateWithCoupon($insightlyProjectId, 'test123');
+
+        // Insightly is eventually consistent, reads right after writes can be stale
+        sleep(20);
+        $projectAsArray = $this->insightlyClient->projects()->get($insightlyProjectId);
+
+        $this->insightlyClient->projects()->delete($insightlyProjectId);
+        $this->insightlyClient->organizations()->delete($insightlyOrganizationId);
+        $this->insightlyClient->contacts()->delete($insightlyContactId);
+        $this->insightlyClient->opportunities()->delete($insightlyOpportunityId);
+
+        $linkedIds = array_map(static fn (array $link) => $link['LINK_OBJECT_ID'], $projectAsArray['LINKS']);
+        sort($linkedIds);
+        $expectedIds = [$insightlyOpportunityId, $insightlyContactId, $insightlyOrganizationId];
+        sort($expectedIds);
+        $this->assertEquals($expectedIds, $linkedIds);
+
+        $this->assertEquals('Test Integration', $projectAsArray['PROJECT_NAME']);
+        $this->assertEquals(ProjectState::COMPLETED->value, $projectAsArray['STATUS']);
+        $this->assertEquals(config('insightly.pipelines.projects.stages.live'), $projectAsArray['STAGE_ID']);
+
+        $customFields = array_column($projectAsArray['CUSTOMFIELDS'], 'FIELD_VALUE', 'FIELD_NAME');
+        $this->assertEquals('Publicatie Search API V3', $customFields['Product__c']);
+        $this->assertEquals('Basic', $customFields['Subscription_plan__c']);
+        $this->assertEquals(125, $customFields['Subscription_price__c']);
+        $this->assertEquals(100, $customFields['Setup_fee__c']);
+        $this->assertEquals('test123', $customFields['Coupon__c']);
     }
 
     public function test_it_can_update_the_stage_of_a_project(): void
