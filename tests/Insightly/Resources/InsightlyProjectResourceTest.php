@@ -126,49 +126,30 @@ final class InsightlyProjectResourceTest extends TestCase
 
     public function test_it_updates_the_the_project_with_a_coupon(): void
     {
-        $insightlyId = 41;
+        $insightlyId = 42;
         $couponCode = 'coupon123';
 
-        $project = [
-            'PROJECT_ID' => $insightlyId,
-            'PROJECT_NAME' => 'my integration',
-            'STATUS' => ProjectState::NOT_STARTED->value,
-            'PROJECT_DETAILS' => 'description',
-            'PIPELINE_ID' => $this->pipelineId,
-            'STAGE_ID' => $this->testStageId,
-        ];
-
-        $projectWithCoupon = $project;
-        $projectWithCoupon['CUSTOMFIELDS'][] = [
-            'FIELD_NAME' => 'Coupon__c',
-            'CUSTOM_FIELD_ID' => 'Coupon__c',
-            'FIELD_VALUE' => $couponCode,
-        ];
-
-        $expectedGetRequest = new Request(
-            'GET',
-            'Projects/' . $insightlyId
-        );
-        $expectedGetResponse = new Response(200, [], Json::encode($project));
-
-        $expectedPutRequest = new Request(
+        $expectedRequest = new Request(
             'PUT',
-            'Projects/' . $insightlyId,
+            'Projects/',
             [],
-            Json::encode($projectWithCoupon)
+            Json::encode([
+                'PROJECT_ID' => $insightlyId,
+                'CUSTOMFIELDS' => [
+                    [
+                        'FIELD_NAME' => 'Coupon__c',
+                        'CUSTOM_FIELD_ID' => 'Coupon__c',
+                        'FIELD_VALUE' => $couponCode,
+                    ],
+                ],
+            ])
         );
-        $expectedPutResponse = new Response();
 
-        $this->insightlyClient->expects($this->exactly(2))
+        $this->insightlyClient->expects($this->once())
             ->method('sendRequest')
-            ->willReturnCallback(self::assertRequestResponseWithCallback(
-                $expectedGetRequest,
-                $expectedGetResponse,
-                $expectedPutRequest,
-                $expectedPutResponse,
-            ));
+            ->with(self::callback(fn ($actualRequest): bool => self::assertRequestIsTheSame($expectedRequest, $actualRequest)));
 
-        $this->resource->updateWithCoupon(42, $couponCode);
+        $this->resource->updateWithCoupon($insightlyId, $couponCode);
     }
 
     public function test_it_links_an_integration_to_a_project(): void

@@ -65,14 +65,16 @@ final class InsightlyProjectResource implements ProjectResource
 
     public function updateWithCoupon(int $id, string $couponCode): void
     {
-        $projectAsArray = $this->get($id);
-        $projectAsArray['CUSTOMFIELDS'][] = (new CouponSerializer())->toInsightlyArray($couponCode);
-
+        // A partial update: a GET right after adding links can return a stale LINKS list,
+        // and PUTting that whole record back would remove the newer links.
         $request = new Request(
             'PUT',
             $this->path,
             [],
-            JSON::encode($projectAsArray)
+            JSON::encode([
+                'PROJECT_ID' => $id,
+                'CUSTOMFIELDS' => [(new CouponSerializer())->toInsightlyArray($couponCode)],
+            ])
         );
 
         $this->insightlyClient->sendRequest($request);
