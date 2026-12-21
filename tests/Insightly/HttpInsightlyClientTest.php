@@ -22,7 +22,9 @@ use App\Insightly\Objects\ProjectState;
 use App\Insightly\Objects\Role;
 use App\Insightly\Pipelines;
 use App\Insightly\Resources\ResourceType;
+use App\Json;
 use GuzzleHttp\Client;
+use GuzzleHttp\Psr7\Request;
 use Ramsey\Uuid\Uuid;
 use Tests\TestCase;
 
@@ -397,8 +399,26 @@ final class HttpInsightlyClientTest extends TestCase
                 'België'
             )
         );
-        $this->insightlyClient->organizations()->update($updatedOrganization, $insightlyId);
+        try {
+            $this->insightlyClient->organizations()->update($updatedOrganization, $insightlyId);
 
-        $this->insightlyClient->organizations()->delete($insightlyId);
+            $organizationAsArray = $this->waitFor(
+                fn () => Json::decodeAssociatively(
+                    $this->insightlyClient->sendRequest(new Request('GET', 'Organisations/' . $insightlyId))
+                        ->getBody()->getContents()
+                ),
+                static fn (array $organization) => $organization['ORGANISATION_NAME'] === 'Updated Organization'
+                    && in_array('invoicing@publiq.be', array_column($organization['CUSTOMFIELDS'] ?? [], 'FIELD_VALUE'), true)
+            );
+
+            $this->assertEquals('Updated Organization', $organizationAsArray['ORGANISATION_NAME']);
+            $this->assertEquals('Sluisstraat 1', $organizationAsArray['ADDRESS_BILLING_STREET']);
+            $this->assertEquals('3000', $organizationAsArray['ADDRESS_BILLING_POSTCODE']);
+            $this->assertEquals('Leuven', $organizationAsArray['ADDRESS_BILLING_CITY']);
+            $customFields = array_column($organizationAsArray['CUSTOMFIELDS'], 'FIELD_VALUE', 'FIELD_NAME');
+            $this->assertEquals('invoicing@publiq.be', $customFields['Email_boekhouding__c']);
+        } finally {
+            $this->insightlyClient->organizations()->delete($insightlyId);
+        }
     }
 }
