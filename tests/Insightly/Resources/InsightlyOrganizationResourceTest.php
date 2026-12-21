@@ -136,7 +136,7 @@ final class InsightlyOrganizationResourceTest extends TestCase
                         'FIELD_VALUE' => 'facturatie@madewithlove.be',
                     ],
                 ],
-                'ORGANIZATION_ID' => 42,
+                'ORGANISATION_ID' => 42,
             ]),
         ];
 
@@ -166,7 +166,7 @@ final class InsightlyOrganizationResourceTest extends TestCase
                         'FIELD_VALUE' => 'BE1234567890',
                     ],
                 ],
-                'ORGANIZATION_ID' => 42,
+                'ORGANISATION_ID' => 42,
             ]),
         ];
     }

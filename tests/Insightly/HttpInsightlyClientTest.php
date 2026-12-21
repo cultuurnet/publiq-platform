@@ -335,7 +335,7 @@ final class HttpInsightlyClientTest extends TestCase
         $insightlyId = $this->insightlyClient->organizations()->create($organization);
         $this->assertNotEmpty($insightlyId);
 
-        $this->insightlyClient->opportunities()->delete($insightlyId);
+        $this->insightlyClient->organizations()->delete($insightlyId);
     }
 
     public function test_it_can_update_an_organization(): void
@@ -372,6 +372,6 @@ final class HttpInsightlyClientTest extends TestCase
         );
         $this->insightlyClient->organizations()->update($updatedOrganization, $insightlyId);
 
-        $this->insightlyClient->opportunities()->delete($insightlyId);
+        $this->insightlyClient->organizations()->delete($insightlyId);
     }
 }

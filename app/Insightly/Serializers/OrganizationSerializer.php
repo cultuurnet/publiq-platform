@@ -35,7 +35,7 @@ final class OrganizationSerializer
     public function toInsightlyArrayForUpdate(Organization $organization, int $insightlyId): array
     {
         $organizationsArray = $this->toInsightlyArray($organization);
-        $organizationsArray['ORGANIZATION_ID'] = $insightlyId;
+        $organizationsArray['ORGANISATION_ID'] = $insightlyId;
 
         return $organizationsArray;
     }
